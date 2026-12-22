@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>本机游戏联调</title>
+<style>
+:root{font-family:"Microsoft YaHei",system-ui,sans-serif;color:#202838;background:#f3f6fb}body{max-width:850px;margin:40px auto;padding:0 20px}header{display:flex;justify-content:space-between;align-items:center}h1{font-size:25px}section{background:white;border:1px solid #dae2ef;border-radius:10px;margin:15px 0;padding:22px}input,button{font:inherit;padding:8px 10px;border-radius:6px}button{cursor:pointer;border:1px solid #c8d4e6;background:#edf2fa;margin:3px}button.primary{background:#28568f;color:#fff}.status{color:#48617d;font-size:14px}button.active{background:#28568f;color:white}.counter{font-size:38px;font-weight:600}table{width:100%;border-collapse:collapse}td,th{padding:10px 8px;border-bottom:1px solid #e1e7f1;text-align:left;font-size:14px}th{color:#4e627b;font-weight:500}small{color:#677991}.score-note{color:#8b591d;font-size:13px}code{color:#28568f}.hidden{display:none}
+</style></head><body>
+<header><h1>直播互动 · 本机联调页</h1><span id="badge" class="status">未连接</span></header>
+<section><div class="status">WebSocket 地址</div><div style="display:flex;gap:10px;margin-top:8px"><input id="url" aria-label="WebSocket 地址" value="ws://127.0.0.1:8765" style="flex:1"><button class="primary" id="connect">连接</button><button id="disconnect">断开</button></div><p id="status" class="status" role="status">先在桌面端启动真实采集，再点击「打开联调页」。</p></section>
+<section><div class="status">已确认测试礼物的累计数量 · 当前不自动扣分</div><div id="score" class="counter">0</div><small>礼物按 ×数量 累加，建议先核对模拟结果。真实模式下，按使用场景再配置结算规则。</small></section>
+<section><div class="status">可选测试事件（只写入本页，不发往采集端）</div><div id="simulate"><button data-kind="comment">弹幕</button><button data-kind="gift">礼物</button><button data-kind="like">直读点赞</button><button data-kind="join">进场</button><button data-kind="follow">关注</button><button data-kind="allocated_like">规则分配点赞</button></div><p id="rule" class="score-note">待机中</p></section>
+<section><table><thead><tr><th>来源</th><th>时间</th><th>类型</th><th>昵称</th><th>内容</th></tr></thead><tbody id="rows"></tbody></table></section>
+<script>
+const $ = (id) => document.getElementById(id);
+let socket = null, latest = null, connected = false, confirmedGifts = 0, lastClient = null, clientCheck = null;
+const names = {comment:"弹幕",gift:"礼物",like:"点赞",join:"进场",follow:"关注"};
+const sources = {mock:"模拟",dom_inferred:"DOM 推断",protocol_observed:"协议直读",allocated_like:"规则分配 · 非实名"};
+const counts = {comment:0,gift:0,like:0,allocated_like:0,join:0,follow:0};
+function setStatus(t){$("status").textContent=t;$("badge").textContent=connected?"已连接":"未连接";$("badge").style.color=connected?"#146f59":"#48617d";}
+function detail(ev){if(ev.type==="comment")return ev.text;if(ev.type==="gift"){const unit=ev.gift_price??null;const total=unit!=null?unit*(ev.count??1):null;const icon=ev.gift_icon?ev.gift_icon+" ":"";return icon+ev.gift+" × "+ev.count+(total!=null?" · "+total+"钻":" · 价格未知");}if(ev.type==="like")return "× "+ev.count;if(ev.type==="join")return "进入直播间";if(ev.type==="follow")return "关注了主播";return "已收到（本页未配置结算）"}
+function addRow(source,time,kind,person,message){const row = document.createElement("tr");for(const [value,color] of [[source,"#28568f"],[time,"#677991"],[kind,"#202838"],[person,"#202838"],[message,"#202838"]]){const entry=document.createElement("td");entry.style.color=color;entry.textContent=value;row.append(entry);}$("rows").prepend(row);while($("rows").children.length>150)$("rows").lastElementChild.remove();}
+function addNotice(message){addRow("系统","--",message,"--","--");}
+function setScore(){ $("score").textContent=String(confirmedGifts); }
+function clearView(){latest=null;confirmedGifts=0;setScore();for(const k of Object.keys(counts))counts[k]=0;$("rows").replaceChildren();}
+function onEvent(event){
+ if(!socket||socket.readyState!==1)return;
+ if(["warning","hello","stats"].includes(event?.type)){if(event.type==="hello")clearView();addNotice(event.type==="stats"?`在线人数判读：${event.people}（非精确观众计数）`:event.message??`房间 ${event.room}`);return;}
+ if(["comment","gift","like","join","follow"].includes(event?.type)){
+   const provenance=event.provenance;if(!(provenance in sources)||!nameOk(event.name)||!Number.isSafeInteger(event.count??1)||(event.count??1)<0)return;
+   if(provenance==="allocated_like"&&event.type!=="like")return;
+   if(event.type in counts)counts[event.type]++;
+   if(event.type==="gift"){confirmedGifts+=event.count??1;setScore();}
+   const stamp=new Date(event.ts??Date.now()).toLocaleTimeString("zh-CN",{hour12:false});
+   addRow(sources[provenance],stamp,names[event.type],event.name,detail(event));return;
+ }
+}
+function nameOk(name){return typeof name==="string"&&name.length>=1&&name.length<=80}
+$("simulate").addEventListener("click",(event)=>{
+ const type=event.target.dataset.kind;if(!type)return;
+ const now=Date.now(),kind=type==="comment"?{text:"主播好",type:"comment"}:type==="gift"?{gift:"玫瑰",count:3,type:"gift"}:type==="like"||type==="allocated_like"?{count:5,type:"like"}:{type};
+ onEvent({provenance:type==="allocated_like"?"allocated_like":"mock",name:"本地测试观众",ts:now,...kind});
+ $("rule").textContent=type==="allocated_like"?"规则分配点赞不是实名点赞，不应计入真实点赞奖励。":type==="like"?"直读点赞：仍需核对直播当前版本的数据准确度。":"仅在当前页面追加测试，不改变桌面端计数。";
+});
+let reconnectTimer=null, retryCount=0, manualClose=false;
+function closeConnection(){clearTimeout(reconnectTimer);reconnectTimer=null;if(socket){const old=socket;socket=null;old.close();}connected=false;}
+function connectLive(){
+ closeConnection();
+ let url;try{url=new URL($("url").value.trim());if(url.protocol!=="ws:"||!["127.0.0.1","localhost"].includes(url.hostname)||url.username||url.password)throw Error();}catch{setStatus("仅支持本机 ws://127.0.0.1 或 ws://localhost");return;}
+ const current=new WebSocket(url);socket=current;setStatus("正在连接本机服务…");
+ const deadline=setTimeout(()=>{if(current===socket&&current.readyState!==1)current.close();},6000);
+ current.onopen=()=>{if(current!==socket)return;clearTimeout(deadline);retryCount=0;connected=true;setStatus("已连接本机服务，等待真实互动事件…");};
+ current.onmessage=(message)=>{if(current!==socket)return;let event;try{event=JSON.parse(message.data)}catch{return;}onEvent(event);if(["comment","gift","like","join","follow"].includes(event.type))setStatus("已连接 · 最近收到事件："+new Date().toLocaleTimeString("zh-CN"));};
+ current.onclose=()=>{clearTimeout(deadline);if(current!==socket)return;socket=null;connected=false;if(manualClose){setStatus("已主动断开，不会自动重连");return;}const delay=Math.min(15000,1000*2**Math.min(retryCount++,4));setStatus(`连接断开，${delay/1000} 秒后重试；请确认桌面端服务已启动、端口一致。`);reconnectTimer=setTimeout(connectLive,delay);};
+ current.onerror=()=>{if(current===socket)setStatus("连接失败：请检查桌面端是否启动；请从桌面端打开本页，而不是双击 HTML。");};
+}
+$("disconnect").onclick=()=>{manualClose=true;closeConnection();setStatus("已主动断开，不会自动重连");};
+$("connect").onclick=()=>{manualClose=false;retryCount=0;connectLive();};
+if(location.protocol==="http:"&&["127.0.0.1","localhost"].includes(location.hostname)){
+ $("url").value=`ws://${location.host}`;connectLive();
+}else{setStatus("请在桌面端点击「打开联调页」；直接打开文件会被安全检查拒绝。");}
+setScore();
+</script></body></html>

@@ -1,0 +1,25 @@
+# 构建产物
+/target/
+/tools/target/
+
+# 本地自包含 Rust 工具链与 Cargo 缓存（体积大，不属于源码）
+/tools/toolchain/
+/tools/cargo-cache/
+/tools/rust-offline-parts/
+/tools/*-stage/
+/tools/*.tar.xz
+/tools/*.exe
+/tools/*.tmp
+
+# 本地日志、截图、缓存
+/tools/*.log
+/tools/*-out.txt
+/tools/ui-*.png
+__pycache__/
+*.pyc
+
+# 系统 / 编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
